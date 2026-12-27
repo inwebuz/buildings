@@ -4,14 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Enums\UnitStatus;
 use App\Models\Block;
-use App\Models\Floor;
 use App\Models\Project;
 use App\Models\Unit;
 use App\Services\Catalog\Availability;
-use App\Support\PlanGeometry;
+use App\Support\ProjectRender;
+use App\Support\ProjectScene;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Arr;
 
 class ProjectController extends Controller
 {
@@ -49,6 +48,7 @@ class ProjectController extends Controller
         return view('projects.show', [
             ...$summary,
             ...compact('block', 'floor', 'unit'),
+            'photos' => ProjectRender::find(ProjectScene::data($project))['photos'],
             'layouts' => $this->availability->layouts($summary['units']),
             'canonical' => route('projects.show', $project->slug),
         ]);
@@ -57,26 +57,9 @@ class ProjectController extends Controller
     /** Heavy and rarely changing part: shapes and positions. */
     public function scene(string $slug): JsonResponse
     {
-        $project = $this->project($slug)->load('blocks.floors');
-        $planIds = $project->blocks->flatMap->floors->pluck('floor_plan_id')->unique();
+        $scene = ProjectScene::data($this->project($slug));
 
-        return response()->json([
-            'plans' => (object) $project->floorPlans()->whereKey($planIds)->pluck('geometry', 'id')->map(fn (array $geometry): array => [
-                ...$geometry,
-                // Rooms are shown on the unit page only; the building needs just the windows.
-                'units' => array_map(fn (array $unit): array => [
-                    ...Arr::except($unit, 'layout'), 'windows' => PlanGeometry::facadeOpenings($unit),
-                ], $geometry['units']),
-            ])->all(),
-            'blocks' => $project->blocks->map(fn (Block $block): array => [
-                'id' => $block->id,
-                'name' => $block->name,
-                'position' => [$block->position_x, $block->position_y],
-                'rotation' => $block->rotation,
-                'floorHeight' => $block->floor_height,
-                'floors' => $block->floors->map(fn (Floor $floor): array => ['number' => $floor->number, 'plan' => $floor->floor_plan_id]),
-            ]),
-        ]);
+        return response()->json([...$scene, 'plans' => (object) $scene['plans'], 'render' => ProjectRender::find($scene)['model']]);
     }
 
     /** Light part: only what a buyer may see. */

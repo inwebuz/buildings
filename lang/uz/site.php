@@ -51,6 +51,8 @@ return [
         'drawing' => 'Xona konturi: :width × :depth m', 'drawing_note' => 'Kontur va oʻlchamlar metrda', 'drawing_rooms' => 'Xonalar, maydoni m² da va oʻlchamlari metrda',
         'on_floor' => ':floor-qavat rejasi', 'on_floor_text' => 'Sariq rangda shu xona, yashil rangda boʻsh xonalar. Boʻsh xonani bosish mumkin.',
     ],
+    'views' => ['title' => 'Uy qanday koʻrinishi mumkin', 'text' => 'Qavatlar rejasi asosidagi kompyuter vizualizatsiyasi. Fasad pardozi va hovli namuna sifatida berilgan.', 'day' => 'Koʻcha tomondan', 'air' => 'Yuqoridan', 'evening' => 'Kechqurun'],
+    'photos' => ['title' => 'Bu qanday koʻrinishi mumkin', 'text' => 'Shu rejaning kompyuter vizualizatsiyasi. Pardoz, mebel va derazadan koʻrinish namuna sifatida berilgan.', 'alt' => ':room, vizualizatsiya'],
     'model' => ['title' => 'Kvartira 3D koʻrinishda', 'text' => 'Maketni aylantiring va xonani bosing. Devorlar 1,5 m balandlikda kesilgan, mebel namuna sifatida koʻrsatilgan.', 'loading' => 'Maket yuklanmoqda…', 'top' => 'Yuqoridan'],
     'contacts' => ['text' => 'Kvartira, narx yoki uchrashuv haqida savol bering.', 'office' => 'Sotuv boʻlimi'],
     'zoom_in' => 'Yaqinlashtirish', 'zoom_out' => 'Uzoqlashtirish',

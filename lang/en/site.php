@@ -51,6 +51,8 @@ return [
         'drawing' => 'Outline of the unit: :width by :depth m', 'drawing_note' => 'Outline and overall size in metres', 'drawing_rooms' => 'Rooms, areas in m² and overall size in metres',
         'on_floor' => 'Plan of floor :floor', 'on_floor_text' => 'This unit is yellow, available ones are green. Click an available one to open it.',
     ],
+    'views' => ['title' => 'How the building could look', 'text' => 'A computer visualisation made from the floor plans. The facade finish and the yard are examples.', 'day' => 'From the street', 'air' => 'From above', 'evening' => 'In the evening'],
+    'photos' => ['title' => 'How it could look', 'text' => 'A computer visualisation of this layout. The finish, the furniture and the view from the window are examples.', 'alt' => ':room, visualisation'],
     'model' => ['title' => 'The apartment in 3D', 'text' => 'Turn the model and tap a room. Walls are cut at 1.5 m, furniture is shown as an example.', 'loading' => 'Loading the model…', 'top' => 'From above'],
     'contacts' => ['text' => 'Ask about an apartment, a price or a meeting.', 'office' => 'Sales office'],
     'zoom_in' => 'Zoom in', 'zoom_out' => 'Zoom out',

@@ -24,6 +24,8 @@ async function start(track) {
     };
 
     const [{ HeroScene }, data, units] = await Promise.all([import('./building/hero-scene.js'), load(config.sceneUrl), load(config.unitsUrl)]);
+    const { loadBuildings } = await import('./building/lit.js');
+    const lit = await loadBuildings(data.render, { sky: true });
     const byPlace = new Map(units.map((unit) => [`${unit.block}:${unit.floor}:${unit.code}`, unit]));
     const find = ({ block, floor, code }) => byPlace.get(`${block}:${floor}:${code}`);
     const size = (unit) => unit.area.toLocaleString(document.documentElement.lang);
@@ -31,6 +33,7 @@ async function start(track) {
 
     const scene = new HeroScene(holder, data, {
         statusColors: config.colors,
+        lit,
         isLit: (place) => {
             const unit = find(place);
 

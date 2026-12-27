@@ -1,7 +1,9 @@
 import {
-    BoxGeometry, CanvasTexture, CylinderGeometry, DirectionalLight, Group, HemisphereLight, Mesh, PlaneGeometry,
-    RepeatWrapping, ShadowMaterial, SRGBColorSpace, Vector3,
+    BoxGeometry, CanvasTexture, CylinderGeometry, DirectionalLight, DoubleSide, Group, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry,
+    RepeatWrapping, ShadowMaterial, SRGBColorSpace, TextureLoader, Vector3,
 } from 'three';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { bounds, edges, labelPoint } from './geometry.js';
 import { furnish } from './furniture.js';
 import { extrude, paint, Stage } from './stage.js';
@@ -51,7 +53,7 @@ const tiles = () => canvasTexture(256, 1.2, (context, size) => {
 /** One apartment as an architectural model: rooms, cut walls, windows and simple furniture. */
 export class ApartmentScene extends Stage {
     /** shape: { polygon, rooms, openings }; outline: the floor outline in the same coordinates. */
-    constructor(container, shape, { onHover, onPick } = {}) {
+    constructor(container, shape, { onHover, onPick, lit = null } = {}) {
         super(container, { alpha: true });
         this.shape = shape;
         this.onHover = onHover;
@@ -72,13 +74,66 @@ export class ApartmentScene extends Stage {
         this.model = new Group();
         this.model.position.set(-(this.box.minX + this.box.maxX) / 2, 0, -(this.box.minY + this.box.maxY) / 2);
         this.scene.add(this.model);
+        if (lit) this.buildLit(lit);
+        else this.buildSimple();
+        this.bindPointer();
+        this.watchSize();
+    }
+
+    /** Everything the lit model needs from the server. The light is already in its pictures. */
+    static async load({ model, shell, furniture, shadow }) {
+        const draco = new DRACOLoader();
+        const textures = new TextureLoader();
+        const [file, ...maps] = await Promise.all([
+            new GLTFLoader().setDRACOLoader(draco).loadAsync(model), ...[shell, furniture, shadow].map((url) => textures.loadAsync(url)),
+        ]);
+        draco.dispose();
+        maps.forEach((map, index) => {
+            map.colorSpace = SRGBColorSpace;
+            map.flipY = index === 2;
+            map.anisotropy = 8;
+        });
+
+        return { scene: file.scene, shell: maps[0], furniture: maps[1], shadow: maps[2] };
+    }
+
+    buildSimple() {
+        const { shape } = this;
         this.buildFloors();
         this.buildWalls();
         shape.openings.forEach((opening) => this.buildOpening(opening));
         shape.rooms.forEach((room) => furnish(room, shape.openings, shape.polygon, shape.outline).forEach((piece) => this.buildPiece(piece)));
         this.buildLight();
-        this.bindPointer();
-        this.watchSize();
+    }
+
+    /** A model whose light was computed in Blender: nothing is lit here, so it is quick even on a phone. */
+    buildLit({ scene, shell, furniture, shadow, ground }) {
+        const plain = (options) => new MeshBasicMaterial({ toneMapped: false, ...options });
+        const looks = {
+            shell: plain({ map: shell }), furniture: plain({ map: furniture, side: DoubleSide }), plants: plain({ vertexColors: true, side: DoubleSide }),
+            glass: new MeshStandardMaterial({ color: '#dfeceb', roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.22, depthWrite: false }),
+        };
+        scene.traverse((object) => {
+            if (object.isMesh) object.material = looks[object.name] ?? looks.shell;
+        });
+        this.scene.environmentIntensity = 1;
+        this.model.add(scene);
+
+        const floor = new Mesh(new PlaneGeometry(ground, ground), plain({ map: shadow, transparent: true, depthWrite: false }));
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.set((this.box.minX + this.box.maxX) / 2, -0.29, (this.box.minY + this.box.maxY) / 2);
+        this.model.add(floor);
+
+        const active = plain({ color: '#ffb84d', transparent: true, opacity: 0.42, depthWrite: false });
+        this.shape.rooms.forEach((room) => {
+            const mesh = new Mesh(extrude(room.polygon, 0.002), active);
+            mesh.position.y = 0.004;
+            mesh.visible = false;
+            const [x, y] = labelPoint(room.polygon);
+            this.floors.push({ mesh, tint: true, label: new Vector3(x, 0.4, y) });
+            this.model.add(mesh);
+        });
+        this.radius = Math.hypot(this.box.maxX - this.box.minX, this.box.maxY - this.box.minY) / 2 + 0.9;
     }
 
     /** A box by its centre on the plan, with its width running along the given direction. */
@@ -298,8 +353,9 @@ export class ApartmentScene extends Stage {
     }
 
     highlight(index) {
-        this.floors.forEach(({ mesh }, position) => {
-            mesh.material = position === index ? this.materials.active : mesh.userData.material;
+        this.floors.forEach(({ mesh, tint }, position) => {
+            if (tint) mesh.visible = position === index;
+            else mesh.material = position === index ? this.materials.active : mesh.userData.material;
         });
         this.invalidate();
     }

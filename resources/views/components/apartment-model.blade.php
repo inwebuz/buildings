@@ -1,6 +1,6 @@
-@props(['shape'])
+@props(['shape', 'render' => null])
 
-<section class="apartment" id="model" data-apartment="{{ json_encode(Arr::only($shape, ['polygon', 'outline', 'rooms', 'openings'])) }}" aria-labelledby="model-title">
+<section class="apartment" id="model" data-apartment="{{ json_encode([...Arr::only($shape, ['polygon', 'outline', 'rooms', 'openings']), 'render' => $render]) }}" aria-labelledby="model-title">
     <div class="wrap apartment-grid">
         <div class="apartment-text">
             <h2 id="model-title" data-split>{{ __('site.model.title') }}</h2>

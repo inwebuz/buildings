@@ -18,6 +18,8 @@ observer.observe(stage);
 async function start() {
     root.classList.add('loading');
     const { ApartmentScene } = await import('./building/apartment-scene.js');
+    // Without the lit model (not made yet or not loaded) a simple one is built from the plan.
+    const lit = shape.render && await ApartmentScene.load(shape.render).then((parts) => ({ ...parts, ground: shape.render.ground })).catch(() => null);
     let chosen = null;
     const show = (index) => {
         scene.highlight(index);
@@ -29,7 +31,7 @@ async function start() {
         rows.forEach((row, position) => row.setAttribute('aria-pressed', position === chosen));
         show(chosen);
     };
-    const scene = new ApartmentScene(stage, shape, { onHover: (index) => show(index ?? chosen), onPick: choose });
+    const scene = new ApartmentScene(stage, shape, { lit, onHover: (index) => show(index ?? chosen), onPick: choose });
 
     labels.replaceChildren(...rows.map((row) => Object.assign(document.createElement('span'), { textContent: row.dataset.room })));
     scene.onRender = () => scene.labels().forEach(({ x, y }, index) => {

@@ -24,6 +24,8 @@
 @section('description', $project->description ?: __('site.hero.text'))
 @if ($project->cover)
     @section('image', Storage::disk('public')->url($project->cover))
+@elseif ($photos)
+    @section('image', url($photos[0]['url']))
 @endif
 
 @section('content')
@@ -86,6 +88,10 @@
             </div>
         </div>
     </section>
+
+    @if ($photos)
+        <x-project-photos :photos="$photos" />
+    @endif
 
     @if ($layouts->isNotEmpty())
         @php

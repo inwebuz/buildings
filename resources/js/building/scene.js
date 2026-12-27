@@ -1,7 +1,7 @@
 import gsap from 'gsap';
 import {
-    BoxGeometry, CircleGeometry, Color, DirectionalLight, Fog, Group,
-    HemisphereLight, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, Quaternion, Raycaster, Vector2, Vector3,
+    BoxGeometry, CanvasTexture, CircleGeometry, Color, DirectionalLight, DoubleSide, Fog, Group, HemisphereLight, IcosahedronGeometry, InstancedMesh,
+    Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Raycaster, Vector2, Vector3,
 } from 'three';
 import { bounds, edges, exteriorWalls, facadeWindows, labelPoint } from './geometry.js';
 import { extrude, paint, Stage, UP } from './stage.js';
@@ -9,19 +9,41 @@ import { extrude, paint, Stage, UP } from './stage.js';
 const SLAB = 0.32;
 const LIFT = 70;
 
+/** A copy of a room block whose outer walls lean inwards towards the top. */
+const lean = (geometry, outline, distance, height) => {
+    const copy = geometry.clone();
+    const points = copy.getAttribute('position');
+    const walls = exteriorWalls(outline, outline);
+    for (let i = 0; i < points.count; i++) {
+        const [x, y, z] = [points.getX(i), points.getY(i), points.getZ(i)];
+        const near = walls.filter(({ start, direction, normal, length }) => {
+            const [along, away] = [(x - start[0]) * direction[0] + (z - start[1]) * direction[1], (x - start[0]) * normal[0] + (z - start[1]) * normal[1]];
+
+            return Math.abs(away) < 0.02 && along > -0.02 && along < length + 0.02;
+        });
+        const move = (distance * (y + SLAB)) / (height + SLAB);
+        points.setXYZ(i, near.reduce((sum, { normal }) => sum - normal[0] * move, x), y, near.reduce((sum, { normal }) => sum - normal[1] * move, z));
+    }
+
+    return copy;
+};
+
 export class BuildingScene extends Stage {
-    constructor(container, data, { statusColors, onHover, onPick }) {
+    constructor(container, data, { statusColors, onHover, onPick, lit = null }) {
         super(container);
         this.data = data;
+        this.lit = lit;
         this.onHover = onHover;
         this.onPick = onPick;
         this.blocks = new Map();
         this.pickables = [];
         this.geometryCache = new Map();
+        this.leaning = new Map();
         this.selection = {};
+        this.unitBox = new BoxGeometry(1, 1, 1);
 
         this.scene.background = new Color('#dfe6e6');
-        this.scene.fog = new Fog('#dfe6e6', 220, 560);
+        this.scene.fog = lit ? new Fog('#dfe6e6', 170, 430) : new Fog('#dfe6e6', 220, 560);
 
         this.materials = {
             wall: paint('#ebe6dc'), base: paint('#7c7a74', 0.7), slab: paint('#f7f5f0'), panel: paint('#b27a56', 0.8),
@@ -32,10 +54,52 @@ export class BuildingScene extends Stage {
             muted: Object.fromEntries(Object.entries(statusColors).map(([status, color]) => [status, paint(new Color(color).lerp(new Color('#e6e6e2'), 0.82), 0.9)])),
             selected: paint('#f0c869', 0.6),
         };
+        if (lit) this.prepareLit();
 
         this.build();
         this.bindPointer();
         this.watchSize();
+    }
+
+    /** Materials of the model with ready light. `baked` are the ones that evening darkens. */
+    prepareLit() {
+        this.baked = [];
+        this.litLooks = new Map([...this.lit.maps].map(([key, map]) => [key, this.bakedLook({ map })]));
+        this.glass = new MeshStandardMaterial({
+            color: '#a9bfc2', metalness: 0.9, roughness: 0.04, envMap: this.lit.reflection, transparent: true, opacity: 0.38, depthWrite: false,
+        });
+        const veil = (color, opacity) => new MeshBasicMaterial({
+            color, opacity, transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+        });
+        // The rooms are solid shapes behind the facade: unseen, but they catch the pointer and carry the highlight.
+        this.veils = { rest: new MeshBasicMaterial({ visible: false }), hover: veil('#ffc24d', 0.5), match: veil('#22a06b', 0.55), dim: veil('#e8ebe8', 0.62) };
+    }
+
+    bakedLook(options) {
+        const look = new MeshBasicMaterial({ toneMapped: false, ...options });
+        this.baked.push(look);
+
+        return look;
+    }
+
+    /** The look of a closed floor, or its highlight: rest, hover, match or dim. */
+    closedLook(item, state) {
+        if (item.isLit) return this.veils[state];
+
+        return state === 'rest' ? this.materials[item.number === 1 ? 'base' : 'wall'] : this.materials[state];
+    }
+
+    moduleOf(block, floor) {
+        return this.lit?.modules.find((part) => part.block === block && part.floors.includes(floor));
+    }
+
+    litParts(key, parent) {
+        const add = (name, look) => {
+            const shape = this.lit.shapes.get(`${key}-${name}`);
+            if (shape) parent.add(new Mesh(shape, look));
+        };
+        add('shell', this.litLooks.get(key));
+        add('glass', this.glass);
     }
 
     build() {
@@ -85,6 +149,13 @@ export class BuildingScene extends Stage {
                 mesh.castShadow = mesh.receiveShadow = true;
                 floorGroup.add(mesh);
                 this.pickables.push(mesh);
+                const module = this.moduleOf(block.id, floor.number);
+                if (module?.lean) {
+                    // The attic: its highlight leans together with the wall, the opened plan stays as it is.
+                    const open = mesh.geometry;
+                    mesh.geometry = this.cached(`${floor.plan}:${wallHeight}:${key}:lean`, () => lean(open, plan.outline, module.lean, wallHeight));
+                    this.leaning.set(mesh, { open, closed: mesh.geometry });
+                }
 
                 return mesh;
             };
@@ -102,7 +173,14 @@ export class BuildingScene extends Stage {
             const slab = new Mesh(this.cached(`${floor.plan}:slab`, () => extrude(plan.outline, SLAB)), this.materials.slab);
             slab.castShadow = slab.receiveShadow = true;
             floorGroup.add(slab);
-            this.buildFacade(item, wallHeight, floor.number === 1);
+            item.slab = slab;
+            const module = this.moduleOf(block.id, floor.number);
+            if (module) {
+                item.isLit = true;
+                slab.visible = false;
+                this.litParts(module.key, item.facade);
+                this.markWindows(item);
+            } else this.buildFacade(item, wallHeight, floor.number === 1);
             floorGroup.add(item.facade);
             group.add(floorGroup);
             entry.floors.set(floor.number, item);
@@ -111,6 +189,16 @@ export class BuildingScene extends Stage {
         this.buildRoof(entry, offset, aboveGround);
         this.scene.add(group);
         this.blocks.set(block.id, entry);
+    }
+
+    /** Where the windows of every unit are in the lit model: evening light stands right behind the glass. */
+    markWindows(item) {
+        item.plan.units.filter((unit) => unit.windows).forEach((unit) => facadeWindows(unit, item.plan.outline).forEach(({ wall, along, width, balcony }) => {
+            const [low, top] = [SLAB + (balcony ? 0.02 : 0.86), SLAB + 2.42];
+            const position = new Vector3(wall.start[0] + wall.direction[0] * along - wall.normal[0] * 0.27, (low + top) / 2, wall.start[1] + wall.direction[1] * along - wall.normal[1] * 0.27);
+            const turn = new Quaternion().setFromAxisAngle(UP, Math.atan2(wall.normal[0], wall.normal[1]));
+            item.windows.set(unit.code, [...(item.windows.get(unit.code) ?? []), new Matrix4().compose(position, turn, new Vector3(width, top - low, 1))]);
+        }));
     }
 
     /** Windows, brick panels and balconies placed along the outer walls of every unit. */
@@ -157,7 +245,6 @@ export class BuildingScene extends Stage {
             });
         });
 
-        this.unitBox ??= new BoxGeometry(1, 1, 1);
         Object.entries(parts).forEach(([type, matrices]) => {
             if (!matrices.length) return;
             const mesh = new InstancedMesh(this.unitBox, this.materials[type], matrices.length);
@@ -171,6 +258,14 @@ export class BuildingScene extends Stage {
     buildRoof(entry, offset, floors) {
         const roof = new Group();
         roof.position.set(offset[0], entry.top, offset[1]);
+        entry.roof = roof;
+        entry.group.add(roof);
+        const module = this.lit?.modules.find((part) => part.block === entry.id && part.roof);
+        if (module) {
+            this.litParts(module.key, roof);
+
+            return;
+        }
         const plan = this.data.plans[floors.at(-1)?.plan ?? Object.keys(this.data.plans)[0]];
         const deck = new Mesh(extrude(plan.outline, 0.35), this.materials.slab);
         const cover = new Mesh(extrude(plan.outline, 0.02), this.materials.roof);
@@ -183,11 +278,48 @@ export class BuildingScene extends Stage {
             roof.add(box);
         });
         deck.castShadow = true;
-        entry.roof = roof;
-        entry.group.add(roof);
     }
 
     buildSurroundings() {
+        if (this.lit) this.buildLitYard();
+        else this.buildYard();
+        this.buildSun();
+    }
+
+    /** The ground is one picture with the shadows of the houses and trees on it. */
+    buildLitYard() {
+        const { site, center: [x, z], reach, shapes } = this.lit;
+        const { center } = this.world;
+        const trees = this.lit.trees.filter(([left, top]) => this.keepsTree(Math.atan2(top - center.z, left - center.x), Math.hypot(left - center.x, top - center.z)));
+        this.yard = new Group();
+        this.ground = new Mesh(new CircleGeometry(900, 64), this.bakedLook({ color: '#8d9a62' }));
+        this.ground.rotation.x = -Math.PI / 2;
+        this.ground.position.set(x, -0.6, z);
+
+        const canvas = Object.assign(document.createElement('canvas'), { width: 256, height: 256 });
+        const context = canvas.getContext('2d');
+        const fade = context.createRadialGradient(128, 128, 92, 128, 128, 127);
+        fade.addColorStop(0, '#fff');
+        fade.addColorStop(1, '#000');
+        context.fillStyle = fade;
+        context.fillRect(0, 0, 256, 256);
+        const lawn = new Mesh(new PlaneGeometry(reach * 2, reach * 2), this.bakedLook({ map: site, alphaMap: new CanvasTexture(canvas), transparent: true }));
+        lawn.rotation.x = -Math.PI / 2;
+        lawn.position.set(x, -0.02, z);
+        lawn.renderOrder = -0.5;
+
+        const props = new Mesh(shapes.get('props'), this.bakedLook({ vertexColors: true, side: DoubleSide }));
+        // Real leaves let the sun through, these few large ones do not.
+        const leaves = this.bakedLook({ vertexColors: true, side: DoubleSide, color: new Color(1.7, 1.65, 1.5) });
+        const crowns = new InstancedMesh(shapes.get('tree'), leaves, trees.length);
+        trees.forEach(([left, top, size, turn], index) => crowns.setMatrixAt(index, new Matrix4().compose(
+            new Vector3(left, -0.03, top), new Quaternion().setFromAxisAngle(UP, turn), new Vector3(size, size, size),
+        )));
+        this.yard.add(lawn, props, crowns);
+        this.scene.add(this.ground, this.yard);
+    }
+
+    buildYard() {
         const { center, radius } = this.world;
         this.ground = new Mesh(new CircleGeometry(600, 64), paint('#cdd6cc', 1));
         this.ground.rotation.x = -Math.PI / 2;
@@ -214,7 +346,10 @@ export class BuildingScene extends Stage {
         }
         crowns.castShadow = true;
         this.scene.add(crowns, trunks);
+    }
 
+    buildSun() {
+        const { center, radius } = this.world;
         const sun = new DirectionalLight('#fff1dc', 3);
         sun.position.set(center.x - 40, 75, center.z + 70);
         sun.target.position.copy(center);
@@ -252,6 +387,7 @@ export class BuildingScene extends Stage {
         this.walls?.removeFromParent();
         const underground = floor < 0;
         this.ground.visible = !underground;
+        if (this.yard) this.yard.visible = !underground;
 
         for (const entry of this.blocks.values()) {
             const cut = entry.id === block && floor != null;
@@ -261,8 +397,12 @@ export class BuildingScene extends Stage {
                 this.move(item.group, item.level + (lifted ? LIFT : 0), visible && !lifted, duration);
                 const open = cut && item.number === floor;
                 item.facade.visible = !open;
+                item.slab.visible = open || !item.isLit;
                 // An open floor turns into a flat coloured plan with low walls around every unit.
-                [...item.units.values()].map(({ mesh }) => mesh).concat(item.common).forEach((mesh) => mesh.scale.setY(open ? 0.05 : 1));
+                [...item.units.values()].map(({ mesh }) => mesh).concat(item.common).forEach((mesh) => {
+                    mesh.scale.setY(open ? 0.05 : 1);
+                    if (this.leaning.has(mesh)) mesh.geometry = this.leaning.get(mesh)[open ? 'open' : 'closed'];
+                });
                 if (open) this.showWalls(item);
             }
             this.move(entry.roof, entry.top + (cut ? LIFT : 0), !cut, duration);
@@ -335,13 +475,11 @@ export class BuildingScene extends Stage {
                         const active = info && (info.id === unit || (this.hovered?.code === code && this.hovered.floor === floor && this.hovered.block === block));
                         mesh.material = active ? this.materials.selected
                             : info ? this.materials[info.matches ? 'status' : 'muted'][info.status] : this.materials.common;
-                    } else if (hovered) mesh.material = this.materials.hover;
-                    else if (this.filtering) mesh.material = info?.matches ? this.materials.match : this.materials.dim;
-                    else mesh.material = item.number === 1 ? this.materials.base : this.materials.wall;
+                    } else mesh.material = this.closedLook(item, hovered ? 'hover' : this.filtering ? (info?.matches ? 'match' : 'dim') : 'rest');
                 });
                 item.common.forEach((mesh) => {
-                    mesh.material = open ? this.materials.common : hovered ? this.materials.hover
-                        : item.number === 1 && !this.filtering ? this.materials.base : this.materials.wall;
+                    mesh.material = open ? this.materials.common : hovered ? this.closedLook(item, 'hover')
+                        : item.isLit || !this.filtering ? this.closedLook(item, 'rest') : this.materials.wall;
                 });
             }
         }

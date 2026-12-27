@@ -237,8 +237,8 @@ async function start(root) {
     if (state.block != null) root.scrollIntoView();
     try {
         // three.js is a separate chunk: the plan and the list work before it arrives.
-        const { BuildingScene } = await import('./building/scene.js');
-        scene = new BuildingScene(stage, data, { statusColors: config.colors, onHover, onPick });
+        const [{ BuildingScene }, { loadBuildings }] = await Promise.all([import('./building/scene.js'), import('./building/lit.js')]);
+        scene = new BuildingScene(stage, data, { statusColors: config.colors, onHover, onPick, lit: await loadBuildings(data.render) });
         scene.onRender = renderLabels;
         syncScene();
         scene.select(state, true);

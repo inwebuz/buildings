@@ -63,7 +63,11 @@
         @push('scripts')
             @vite('resources/js/apartment.js')
         @endpush
-        <x-apartment-model :shape="$shape" />
+        @php $render = App\Support\ApartmentRender::find($shape); @endphp
+        @if ($render['photos'])
+            <x-apartment-photos :photos="$render['photos']" />
+        @endif
+        <x-apartment-model :shape="$shape" :render="$render['model']" />
     @endif
 
     @if ($unit->floor->plan->geometry)
