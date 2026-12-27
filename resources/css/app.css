@@ -1,9 +1,30 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source('../views');
+@import '@fontsource-variable/geologica';
+@import '@fontsource-variable/golos-text';
+@import './explorer.css';
+@import './site.css';
 
-@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
-@source '../../storage/framework/views/*.php';
+@source '../js';
+@source not '../views/filament';
 
 @theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
-        'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-sans: 'Golos Text Variable', ui-sans-serif, system-ui, sans-serif;
+    --font-display: 'Geologica Variable', 'Golos Text Variable', sans-serif;
+    --color-ink: #17292b;
+    --color-paper: #f3f5f3;
+    --color-line: #d3dad7;
+    --color-brick: #9d5f3b;
+    --color-lamp: #ffc46b;
+    --color-quiet: #56625f;
+}
+
+body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+}
+
+:focus-visible {
+    outline: 2px solid var(--color-brick);
+    outline-offset: 2px;
 }
